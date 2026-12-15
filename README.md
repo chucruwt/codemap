@@ -15,6 +15,26 @@ Esta versão implementa o motor de análise estática e cálculo de criticidade 
   2. **Tabela de Criticidade** ordenada por pontuação de impacto.
   3. **Árvore de Dependências** estruturada para visualização rápida.
 
+## 🧠 Fase 2 (Camada Multi-Agente de IA)
+
+Sobre o grafo estático da Fase 1, o CodeMap adiciona sub-agentes especializados que leem o código-fonte real e produzem relatórios em Markdown. Os provedores de LLM são configuráveis: **Gemini** (nuvem, via `google-genai`) ou **Ollama** (local, via `httpx`).
+
+### Sub-agentes
+
+- **Arquiteto (`codemap/agents/architect.py`)**: monta um contexto enxuto a partir do grafo (módulos, classes, funções, conexões e ciclos detectados via SCC) **sem** enviar o código-fonte inteiro, e produz um relatório arquitetural: papel de cada módulo, fluxo principal e alertas de acoplamento/ciclos.
+- **Impacto (`codemap/agents/impact.py`)**: dado um arquivo-alvo, lê o código do alvo e **apenas** o dos arquivos em `imported_by` (dependentes diretos), prevendo o que quebra se assinaturas ou retornos mudarem.
+- **Auditor (`codemap/agents/auditor.py`)**: seleciona os 3 arquivos de maior `criticality_score`, lê seus códigos e aponta riscos técnicos: tratamento de exceções ausente, acoplamento rígido e riscos de bug.
+
+### Comandos
+
+```bash
+codemap scan .                                   # análise estática, sem IA (Fase 1)
+codemap explain . --provider gemini              # resumo arquitetural
+codemap impact codemap/graph.py --path .         # impacto de alterar um arquivo
+codemap audit . --provider ollama                # auditoria dos mais críticos
+```
+
+
 ---
 
 ## 🛠️ Instalação e Uso
@@ -39,6 +59,22 @@ Esta versão implementa o motor de análise estática e cálculo de criticidade 
    ```bash
    codemap scan .
    ```
+
+### Configuração da IA
+
+Copie o exemplo de ambiente e preencha a chave (necessária apenas para o provedor `gemini`):
+
+```bash
+cp .env.example .env
+```
+
+- `CODEMAP_PROVIDER`: `gemini` (padrão) ou `ollama`.
+- `GEMINI_API_KEY`: obtenha gratuitamente em <https://aistudio.google.com/apikey>.
+- `OLLAMA_MODEL`: modelo local (padrão `qwen2.5-coder:7b`). Requer `ollama serve` e `ollama pull qwen2.5-coder:7b`.
+
+O provedor também pode ser escolhido por comando com `--provider`. Sem uma
+chave válida, o CodeMap exibe um erro orientativo em vez de falhar de forma
+enigmática.
 
 ---
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
@@ -192,10 +193,11 @@ def analyze_directory(root_path: Path) -> list[FileAnalysis]:
         raise NotADirectoryError(f"O caminho {root} não é um diretório válido.")
 
     analyses: list[FileAnalysis] = []
-    for current_dir, dirs, files in root.walk():
+    for root_dir, dirs, files in os.walk(root):
         # Modificar dirs in-place para podar diretórios ignorados
         dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
 
+        current_dir = Path(root_dir)
         for file in sorted(files):
             if file.endswith(".py"):
                 file_path = current_dir / file
