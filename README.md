@@ -1,3 +1,5 @@
+> 🏆 **Projeto participante da Competição de Devs da [CodeNexus](https://discord.gg/XfA5krbeEh)**
+
 # CodeMap
 
 Ferramenta CLI para mapeamento estático de dependências de projetos Python usando `ast` (Abstract Syntax Tree).
