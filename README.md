@@ -32,7 +32,49 @@ codemap scan .                                   # análise estática, sem IA (F
 codemap explain . --provider gemini              # resumo arquitetural
 codemap impact codemap/graph.py --path .         # impacto de alterar um arquivo
 codemap audit . --provider ollama                # auditoria dos mais críticos
+codemap web .                                    # dashboard HTML interativo
 ```
+
+## 🌐 Fase 3 (Dashboard Visual Interativo)
+
+O comando `codemap web` gera um dashboard **HTML autossuficiente** (CSS e JS embutidos) que renderiza o grafo de dependências num tema escuro. Não há servidor de backend: basta abrir o arquivo no navegador.
+
+### Recursos do dashboard
+
+- **Grafo interativo**: cada nó é um arquivo Python, com **tamanho e cor proporcionais ao `criticality_score`**, e setas direcionadas representando os imports internos.
+- **Busca em tempo real**: filtra e destaca arquivos pelo nome ou caminho, com opção de ocultar os não correspondentes.
+- **Painel de inspeção (Inspector)**: ao clicar em um nó, exibe caminho, score, classes e métodos, funções, arquivos que ele importa e arquivos que dependem dele. Os itens das listas são clicáveis para navegar entre arquivos.
+- **Cards de resumo** no topo: arquivos válidos (com contagem de erros), classes, funções, conexões internas e o arquivo mais crítico.
+
+### Uso
+
+```bash
+codemap web .                                  # gera ./codemap.html e abre no navegador
+codemap web . --output docs/map.html --no-open # salva em outro caminho, sem abrir
+```
+
+| Opção | Descrição | Padrão |
+| --- | --- | --- |
+| `path` | Diretório raiz do projeto analisado. | `.` |
+| `--output`, `-o` | Caminho do arquivo HTML gerado (relativo ao diretório atual). | `codemap.html` |
+| `--open` / `--no-open` | Abre automaticamente o dashboard no navegador padrão. | `--open` |
+
+### Legenda de cores
+
+O tamanho e a cor são proporcionais ao maior score do projeto:
+
+- 🔵 **Azul** — sem dependentes (score 0).
+- 🟢 **Verde** — baixa criticidade.
+- 🟡 **Amarelo** — média.
+- 🟠 **Laranja** — alta.
+- 🔴 **Vermelho** — crítica (maior score do projeto).
+- ⚪ **Cinza** — arquivo com erro de análise.
+
+### Observações
+
+- **Internet**: o grafo usa a biblioteca [Vis-Network](https://visjs.github.io/vis-network/docs/network/) via CDN. Sem conexão, o dashboard cai automaticamente num **modo lista navegável**: a busca e o Inspector continuam funcionando.
+- **Privacidade**: o HTML gerado embute nomes de arquivos, classes e funções do projeto. Compartilhe o arquivo com cuidado.
+- O arquivo `codemap.html` está no `.gitignore`, para não poluir os repositórios analisados.
 
 
 ---

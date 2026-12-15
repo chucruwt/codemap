@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import webbrowser
 from pathlib import Path
 from typing import Optional
 
@@ -16,6 +17,7 @@ from codemap.agents.auditor import AuditorAgent
 from codemap.agents.impact import ImpactAgent
 from codemap.analyzer import FileAnalysis, analyze_directory
 from codemap.graph import DependencyGraph
+from codemap.visualizer import generate_html_report
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -242,6 +244,66 @@ def audit(
         lambda: agent.run(graph, analyses),
     )
     _render_markdown(result)
+
+
+@app.command()
+def web(
+    path: Path = typer.Argument(
+        Path("."),
+        exists=True,
+        file_okay=False,
+        readable=True,
+        resolve_path=True,
+        help="Diretório raiz do projeto Python a ser visualizado.",
+    ),
+    output: Path = typer.Option(
+        Path("codemap.html"),
+        "--output",
+        "-o",
+        help="Caminho do arquivo HTML gerado (relativo ao diretório atual).",
+    ),
+    open_browser: bool = typer.Option(
+        True,
+        "--open/--no-open",
+        help="Abrir automaticamente o dashboard no navegador padrão.",
+    ),
+) -> None:
+    """Gera um dashboard HTML interativo autossuficiente do grafo de dependências."""
+    analyses, graph = _load_project(path)
+
+    try:
+        saved = generate_html_report(graph, analyses, path, output)
+    except IsADirectoryError as e:
+        console.print(f"[bold red]Erro ao salvar o dashboard:[/bold red] {e}")
+        raise typer.Exit(code=1)
+    except OSError as e:
+        console.print(f"[bold red]Erro ao salvar o dashboard:[/bold red] {e}")
+        raise typer.Exit(code=1)
+
+    console.print(
+        Panel(
+            f"✅ [bold green]Dashboard gerado com sucesso![/bold green]\n"
+            f"• [bold]Arquivo:[/bold] {saved}\n"
+            f"• [bold]URI:[/bold] [cyan]{saved.as_uri()}[/cyan]",
+            title="[bold blue]🌐 CodeMap Web[/bold blue]",
+            expand=False,
+        )
+    )
+
+    if not open_browser:
+        console.print("[dim]Dica: abra o arquivo acima no navegador para explorar o grafo.[/dim]")
+        return
+
+    try:
+        opened = webbrowser.open(saved.as_uri())
+    except Exception as e:  # noqa: BLE001 - navegador é ambiente externo
+        console.print(f"[yellow]Não foi possível abrir o navegador ({e}).[/yellow]")
+        console.print(f"[dim]Abra manualmente: {saved.as_uri()}[/dim]")
+        return
+
+    if not opened:
+        console.print("[yellow]Nenhum navegador disponível neste ambiente.[/yellow]")
+        console.print(f"[dim]Abra manualmente: {saved.as_uri()}[/dim]")
 
 
 if __name__ == "__main__":
