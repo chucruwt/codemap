@@ -118,7 +118,7 @@ def scan(
 
     summary_text = (
         f"• [bold]Raiz analisada:[/bold] {path}\n"
-        f"• [bold]Arquivos Python:[/bold] {valid_files} válidos"
+        f"• [bold]Arquivos analisados:[/bold] {valid_files} válidos"
         + (f" ([red]{error_files} com erro[/red])" if error_files > 0 else "")
         + "\n"
         f"• [bold]Classes:[/bold] {total_classes}\n"
