@@ -1,11 +1,11 @@
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
 
 [project]
 name = "codemap"
-version = "0.1.0"
-description = "Mapeamento estático de dependências de projetos Python via AST."
+version = "2.0.0"
+description = "Mapeamento estático multi-linguagem de dependências (Rust + Tree-sitter) e análise multi-agente de IA."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -25,8 +25,14 @@ dev = ["pytest>=8.0"]
 [project.scripts]
 codemap = "codemap.cli:app"
 
-[tool.setuptools.packages.find]
-include = ["codemap*"]
+[tool.maturin]
+manifest-path = "rust/Cargo.toml"
+module-name = "codemap._codemap_core"
+python-source = "."
+features = ["pyo3/extension-module"]
+
+[tool.setuptools]
+packages = []
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

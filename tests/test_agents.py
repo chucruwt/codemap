@@ -358,6 +358,9 @@ def test_ollama_connection_error(monkeypatch):
 def test_gemini_passes_model_and_system(monkeypatch):
     monkeypatch.setattr("codemap.agents.base.load_environment", lambda: None)
     monkeypatch.setenv("GEMINI_API_KEY", "chave-falsa")
+    # Remove qualquer GEMINI_MODEL herdado do .env/ambiente para garantir que o
+    # teste use o modelo padrão (isolação hermética).
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
 
     fake_response = mock.MagicMock()
     fake_response.text = "resposta gemini"

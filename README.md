@@ -2,7 +2,7 @@
 
 # CodeMap
 
-Ferramenta CLI para mapeamento estático de dependências de projetos Python usando `ast` (Abstract Syntax Tree).
+Ferramenta CLI para mapeamento estático de dependências de repositórios multi-linguagem (Python, JS/TS, Rust, Go, Java, C/C++) com motor nativo em Rust + Tree-sitter e sub-agentes de IA.
 
 ## 🚀 Fase 1 (Core Estático)
 

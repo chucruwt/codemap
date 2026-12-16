@@ -1,10 +1,28 @@
+"""Análise estática multi-linguagem (Fase 4, v2.0).
+
+O trabalho pesado é delegado à extensão nativa ``codemap._codemap_core``
+(Rust + Tree-sitter), que varre o projeto em paralelo e devolve JSON. Aqui os
+dataclasses públicos (:class:`FileAnalysis`, :class:`ClassInfo`,
+:class:`FunctionInfo`, :class:`ImportInfo`) são reconstruídos a partir desse
+JSON, mantendo **contrato idêntico** ao analisador Python anterior.
+
+Se a extensão nativa não estiver disponível (ex.: ambiente sem build), há um
+fallback puro-Python para arquivos ``.py`` que preserva o comportamento da
+Fase 1.
+"""
+
 from __future__ import annotations
 
 import ast
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
+
+# --------------------------------------------------------------------------- #
+# Contratos públicos (inalterados)
+# --------------------------------------------------------------------------- #
 
 
 @dataclass(frozen=True)
@@ -39,6 +57,8 @@ class FileAnalysis:
     functions: tuple[FunctionInfo, ...] = field(default_factory=tuple)
     calls: tuple[str, ...] = field(default_factory=tuple)
     error: str | None = None
+    #: Linguagem detectada (``python``, ``javascript``, ``rust``, ...).
+    language: str = "python"
 
 
 IGNORED_DIRS = {
@@ -48,42 +68,139 @@ IGNORED_DIRS = {
     ".venv",
     "env",
     "node_modules",
+    "target",
     "build",
     "dist",
 }
+
+#: Extensões reconhecidas pelo motor nativo.
+SUPPORTED_EXTENSIONS = {
+    ".py", ".pyi",
+    ".js", ".jsx", ".mjs", ".cjs",
+    ".ts", ".tsx", ".mts", ".cts",
+    ".rs",
+    ".go",
+    ".java",
+    ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
+}
+
+
+# --------------------------------------------------------------------------- #
+# Ponte para a extensão nativa
+# --------------------------------------------------------------------------- #
+
+try:  # pragma: no cover - depende da extensão compilada
+    from codemap import _codemap_core as _core
+
+    _NATIVE_AVAILABLE = True
+except ImportError:  # pragma: no cover - fallback puro-Python
+    _core = None
+    _NATIVE_AVAILABLE = False
+
+
+def _reconstruct(payload: dict[str, Any]) -> FileAnalysis:
+    """Reconstrói um :class:`FileAnalysis` a partir do JSON do motor nativo."""
+    classes = tuple(
+        ClassInfo(
+            name=c["name"],
+            methods=tuple(
+                FunctionInfo(
+                    name=m["name"],
+                    parameters=tuple(m["parameters"]),
+                    line_start=m["line_start"],
+                    line_end=m["line_end"],
+                )
+                for m in c["methods"]
+            ),
+            line_start=c["line_start"],
+            line_end=c["line_end"],
+        )
+        for c in payload.get("classes", ())
+    )
+    functions = tuple(
+        FunctionInfo(
+            name=f["name"],
+            parameters=tuple(f["parameters"]),
+            line_start=f["line_start"],
+            line_end=f["line_end"],
+        )
+        for f in payload.get("functions", ())
+    )
+    imports = tuple(
+        ImportInfo(
+            module=i["module"],
+            names=tuple(i["names"]),
+            level=i["level"],
+            line=i["line"],
+        )
+        for i in payload.get("imports", ())
+    )
+    return FileAnalysis(
+        path=Path(payload["path"]),
+        imports=imports,
+        classes=classes,
+        functions=functions,
+        calls=tuple(payload.get("calls", ())),
+        error=payload.get("error"),
+        language=payload.get("language") or "python",
+    )
+
+
+def analyze_directory(root_path: Path) -> list[FileAnalysis]:
+    """Analisa recursivamente todos os arquivos suportados em ``root_path``.
+
+    Usa o motor nativo (Rust + Tree-sitter) quando disponível; caso contrário,
+    cai no analisador puro-Python (apenas ``.py``).
+    """
+    root = Path(root_path).resolve()
+    if not root.is_dir():
+        raise NotADirectoryError(f"O caminho {root} não é um diretório válido.")
+
+    if _NATIVE_AVAILABLE:
+        raw = _core.scan(str(root))
+        data = json.loads(raw)
+        analyses = [_reconstruct(item) for item in data["analyses"]]
+        analyses.sort(key=lambda a: str(a.path))
+        return analyses
+
+    return _analyze_directory_python(root)
+
+
+def analyze_file(path: Path, root: Path) -> FileAnalysis:
+    """Analisa um único arquivo, mantendo o contrato da Fase 1.
+
+    Delega ao motor nativo quando possível; o fallback cobre apenas ``.py``.
+    """
+    root = Path(root).resolve()
+    path = Path(path)
+
+    if _NATIVE_AVAILABLE:
+        # O motor nativo varre diretórios; para um arquivo isolado, varremos o
+        # diretório-pai e filtramos o caminho relativo correspondente.
+        rel = path.resolve().relative_to(root)
+        for analysis in analyze_directory(root):
+            if analysis.path == rel:
+                return analysis
+        return FileAnalysis(path=rel, error="Arquivo não analisado", language="")
+
+    return _analyze_file_python(path, root)
+
+
+# --------------------------------------------------------------------------- #
+# Fallback puro-Python (Fase 1) — apenas .py
+# --------------------------------------------------------------------------- #
 
 
 def _extract_parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
     params: list[str] = []
     args = node.args
 
-    # Positional or keyword arguments
-    defaults_offset = len(args.args) - len(args.defaults)
-    for i, arg in enumerate(args.args):
-        p_name = arg.arg
-        # check default
-        default_idx = i - defaults_offset
-        if default_idx >= 0:
-            p_name += "=..."
-        params.append(p_name)
-
-    # Positional only
-    posonly_defaults_offset = len(args.posonlyargs) - len(args.defaults) # Python handling of defaults might vary, keep simple:
-    # Actually posonlyargs can have defaults in Python 3.8+
-    # Let's inspect posonlyargs properly
-    pos_defaults_offset = len(args.posonlyargs) - len(args.defaults) # simplified
-    # To be extremely robust:
-    all_defaults = args.defaults
-    num_defaults = len(all_defaults)
-    total_args = len(args.posonlyargs) + len(args.args)
-    # Let's build a simpler representation of parameters
-    params = []
     for arg in args.posonlyargs:
         params.append(arg.arg)
     if args.posonlyargs:
         params.append("/")
 
-    for i, arg in enumerate(args.args):
+    for arg in args.args:
         params.append(arg.arg)
 
     if args.vararg:
@@ -98,29 +215,29 @@ def _extract_parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[s
     return tuple(params)
 
 
-def _extract_function_info(node: ast.FunctionDef | ast.AsyncFunctionDef) -> FunctionInfo:
+def _extract_function_info(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> FunctionInfo:
     return FunctionInfo(
         name=node.name,
         parameters=_extract_parameters(node),
-        line_start=node.lineno if hasattr(node, "lineno") else 1,
-        line_end=node.end_lineno if hasattr(node, "end_lineno") else (node.lineno if hasattr(node, "lineno") else 1),
+        line_start=getattr(node, "lineno", 1),
+        line_end=getattr(node, "end_lineno", getattr(node, "lineno", 1)),
     )
 
 
-def analyze_file(path: Path, root: Path) -> FileAnalysis:
+def _analyze_file_python(path: Path, root: Path) -> FileAnalysis:
     try:
         content = path.read_bytes()
     except (OSError, UnicodeDecodeError) as e:
-        rel_path = path.relative_to(root)
-        return FileAnalysis(path=rel_path, error=f"Erro de leitura: {e}")
+        return FileAnalysis(path=path.relative_to(root), error=f"Erro de leitura: {e}")
 
     try:
         tree = ast.parse(content, filename=str(path))
     except SyntaxError as e:
-        rel_path = path.relative_to(root)
         return FileAnalysis(
-            path=rel_path,
-            error=f"SyntaxError na linha {e.lineno or 1}: {e.text or str(e)}"
+            path=path.relative_to(root),
+            error=f"SyntaxError na linha {e.lineno or 1}: {e.text or str(e)}",
         )
 
     imports: list[ImportInfo] = []
@@ -132,42 +249,34 @@ def analyze_file(path: Path, root: Path) -> FileAnalysis:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imports.append(
-                    ImportInfo(
-                        module=alias.name,
-                        names=(),
-                        level=0,
-                        line=node.lineno if hasattr(node, "lineno") else 1,
-                    )
+                    ImportInfo(module=alias.name, names=(), level=0, line=getattr(node, "lineno", 1))
                 )
         elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            lvl = node.level or 0
-            names = tuple(alias.name for alias in node.names)
             imports.append(
                 ImportInfo(
-                    module=mod,
-                    names=names,
-                    level=lvl,
-                    line=node.lineno if hasattr(node, "lineno") else 1,
+                    module=node.module or "",
+                    names=tuple(a.name for a in node.names),
+                    level=node.level or 0,
+                    line=getattr(node, "lineno", 1),
                 )
             )
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             functions.append(_extract_function_info(node))
         elif isinstance(node, ast.ClassDef):
-            methods: list[FunctionInfo] = []
-            for subnode in node.body:
-                if isinstance(subnode, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    methods.append(_extract_function_info(subnode))
+            methods = tuple(
+                _extract_function_info(sub)
+                for sub in node.body
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef))
+            )
             classes.append(
                 ClassInfo(
                     name=node.name,
-                    methods=tuple(methods),
-                    line_start=node.lineno if hasattr(node, "lineno") else 1,
-                    line_end=node.end_lineno if hasattr(node, "end_lineno") else (node.lineno if hasattr(node, "lineno") else 1),
+                    methods=methods,
+                    line_start=getattr(node, "lineno", 1),
+                    line_end=getattr(node, "end_lineno", getattr(node, "lineno", 1)),
                 )
             )
 
-    # Extrair chamadas de função via ast.walk
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             try:
@@ -177,33 +286,23 @@ def analyze_file(path: Path, root: Path) -> FileAnalysis:
             except Exception:
                 pass
 
-    rel_path = path.relative_to(root)
     return FileAnalysis(
-        path=rel_path,
+        path=path.relative_to(root),
         imports=tuple(imports),
         classes=tuple(classes),
         functions=tuple(functions),
         calls=tuple(sorted(calls_set)),
+        language="python",
     )
 
 
-def analyze_directory(root_path: Path) -> list[FileAnalysis]:
-    root = root_path.resolve()
-    if not root.is_dir():
-        raise NotADirectoryError(f"O caminho {root} não é um diretório válido.")
-
+def _analyze_directory_python(root: Path) -> list[FileAnalysis]:
     analyses: list[FileAnalysis] = []
     for root_dir, dirs, files in os.walk(root):
-        # Modificar dirs in-place para podar diretórios ignorados
         dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
-
         current_dir = Path(root_dir)
         for file in sorted(files):
             if file.endswith(".py"):
-                file_path = current_dir / file
-                analysis = analyze_file(file_path, root)
-                analyses.append(analysis)
-
-    # Ordenar por caminho relativo
+                analyses.append(_analyze_file_python(current_dir / file, root))
     analyses.sort(key=lambda a: str(a.path))
     return analyses

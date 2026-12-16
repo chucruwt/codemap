@@ -17,3 +17,11 @@ htmlcov/
 .vscode/
 .env
 codemap.html
+
+# Extensão nativa (gerada por `maturin develop`)
+*.so
+*.pyd
+*.dylib
+
+# Build do Rust
+rust/target/

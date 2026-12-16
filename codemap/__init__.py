@@ -1,3 +1,3 @@
-"""CodeMap: Mapeamento estático de dependências Python via AST."""
+"""CodeMap: Mapeamento estático multi-linguagem de dependências e grafo."""
 
-__version__ = "0.1.0"
+__version__ = "2.0.0"
