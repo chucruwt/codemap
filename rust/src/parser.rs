@@ -201,6 +201,11 @@ pub fn analyze_file(root: &Path, path: &Path) -> FileAnalysis {
     extractor.walk(tree.root_node(), None, None, 0);
     // Segunda passada completa apenas para chamadas (equivale a `ast.walk`).
     extractor.collect_calls(tree.root_node());
+    // CommonJS / import dinâmico em JS/TS: coleta em toda a árvore (inclusive
+    // dentro de corpos de função, onde `require()` costuma ficar).
+    if matches!(lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx) {
+        extractor.collect_ecmascript_requires(tree.root_node());
+    }
 
     // Erro de sintaxe relatado de forma compatível com o analisador Python.
     let error = first_error(&tree.root_node()).map(|line| {
@@ -536,6 +541,63 @@ impl<'a> Extractor<'a> {
             level: 0,
             line,
         });
+    }
+
+    /// Percorre a árvore inteira coletando `require('...')` e `import('...')`
+    /// com literal relativo (ex.: `./common`, `../agents/common`).
+    fn collect_ecmascript_requires(&mut self, node: Node) {
+        let mut stack = vec![node];
+        while let Some(current) = stack.pop() {
+            if current.kind() == "call_expression" {
+                self.handle_ecmascript_require(current);
+            }
+            let mut cursor = current.walk();
+            for child in current.children(&mut cursor) {
+                stack.push(child);
+            }
+        }
+    }
+
+    /// Trata uma chamada `require('...')` / `import('...')` com literal
+    /// relativo. Apenas especificadores relativos/absolutos viram import
+    /// interno; builtins (`node:fs`, `path`) e pacotes npm são ignorados.
+    fn handle_ecmascript_require(&mut self, node: Node) {
+        let Some(func) = self.child_by_field(node, "function") else {
+            return;
+        };
+        let func_text = self.text(func).trim();
+        let is_require = func.kind() == "identifier" && func_text == "require";
+        let is_dynamic_import = func_text == "import";
+        if !is_require && !is_dynamic_import {
+            return;
+        }
+        let Some(args) = self.child_by_field(node, "arguments") else {
+            return;
+        };
+        let mut cursor = args.walk();
+        for child in args.children(&mut cursor) {
+            let module = match child.kind() {
+                "string" => unquote(self.text(child)),
+                "template_string" => {
+                    let raw = self.text(child);
+                    if raw.contains("${") {
+                        return;
+                    }
+                    unquote(raw)
+                }
+                "(" | ")" | "," | "comment" => continue,
+                _ => return,
+            };
+            if module.starts_with('.') || module.starts_with('/') {
+                self.imports.push(ImportInfo {
+                    module,
+                    names: Vec::new(),
+                    level: 0,
+                    line: self.line_start(node),
+                });
+            }
+            return;
+        }
     }
 
     fn handle_es_class(&mut self, node: Node, current_class: Option<usize>, depth: usize) {

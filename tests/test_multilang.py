@@ -119,6 +119,52 @@ def test_javascript_project(tmp_path: Path):
     assert Path("b.js") in graph.nodes[Path("a.js")].imports_from
 
 
+def test_javascript_commonjs_require(tmp_path: Path):
+    _write(
+        tmp_path,
+        "lib/util.js",
+        "function helper(x) { return x + 1; }\nmodule.exports = { helper };\n",
+    )
+    _write(
+        tmp_path,
+        "app.js",
+        "const fs = require('node:fs');\n"
+        "const { helper } = require('./lib/util');\n"
+        "function main() {\n"
+        "    const lazy = require('./lib/util');\n"
+        "    return helper(lazy.value);\n"
+        "}\n"
+        "module.exports = { main };\n",
+    )
+
+    analyses = analyze_directory(tmp_path)
+    by_path = _by_path(analyses)
+    app = by_path["app.js"]
+    modules = [i.module for i in app.imports]
+    assert "./lib/util" in modules
+    # Builtins do Node não viram imports internos.
+    assert "node:fs" not in modules
+
+    graph = DependencyGraph.from_analyses(analyses)
+    assert Path("lib/util.js") in graph.nodes[Path("app.js")].imports_from
+
+
+def test_javascript_dynamic_import(tmp_path: Path):
+    _write(tmp_path, "lazy.js", "export const value = 1;\n")
+    _write(
+        tmp_path,
+        "main.js",
+        "export async function load() { return import('./lazy'); }\n",
+    )
+
+    analyses = analyze_directory(tmp_path)
+    by_path = _by_path(analyses)
+    assert any(i.module == "./lazy" for i in by_path["main.js"].imports)
+
+    graph = DependencyGraph.from_analyses(analyses)
+    assert Path("lazy.js") in graph.nodes[Path("main.js")].imports_from
+
+
 def test_typescript_interfaces_and_types(tmp_path: Path):
     _write(tmp_path, "types.ts", "export type Type = number;\n")
     _write(
